@@ -75,8 +75,14 @@ jobs:
       - name: tools
         run: |
           set -euo pipefail
-          brew install dtc llvm lld cmake mtools glslang ninja
-          brew list --versions dtc llvm lld cmake mtools glslang ninja
+          # Homebrew publishes no x86_64 bottles for llvm on macOS 26; the image already ships llvm@20.
+          brew install dtc cmake mtools glslang ninja
+          if [ -d "$(brew --prefix llvm@20)" ] && [ ! -e "$(brew --prefix)/opt/llvm" ]; then
+            sudo ln -s "$(brew --prefix llvm@20)" "$(brew --prefix)/opt/llvm"
+          fi
+          brew list --versions dtc cmake mtools glslang ninja
+          "$(brew --prefix llvm)/bin/llvm-objcopy" --version
+          glslangValidator --version | head -1
       - name: age
         env:
           AGE_VERSION: 1.4.0
