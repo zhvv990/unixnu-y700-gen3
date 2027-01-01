@@ -101,9 +101,12 @@ jobs:
           gh release download y700-assets --repo zhvv990/y700-private \
             --pattern 'device-cache.tar.gz' --pattern 'testkey_rsa4096.pem' \
             --pattern 'unique-chip-id' --pattern 'live.fdt' \
+            --pattern 'gmu_gen70900.bin' --pattern 'gen70900_sqe.fw' --pattern 'gen70900_zap.mbn' \
             --dir "$RUNNER_TEMP/priv" --clobber
           tar -xzf "$RUNNER_TEMP/priv/device-cache.tar.gz" -C device/.cache
           cp "$RUNNER_TEMP/priv/testkey_rsa4096.pem" "$RUNNER_TEMP/priv/unique-chip-id" keys/
+          cp "$RUNNER_TEMP/priv/gmu_gen70900.bin" "$RUNNER_TEMP/priv/gen70900_sqe.fw" \
+            "$RUNNER_TEMP/priv/gen70900_zap.mbn" device/.cache/firmware/
           dtc -I dtb -O dts -o keys/live.dts "$RUNNER_TEMP/priv/live.fdt"
           ls -l keys device/.cache/firmware device/.cache/firmware/dtb device/.cache/firmware/novatek \
             device/.cache/tb321fu-sensor-reg
