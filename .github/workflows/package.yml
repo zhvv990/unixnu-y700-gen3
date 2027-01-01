@@ -21,7 +21,7 @@ env:
 jobs:
   kernel:
     runs-on: macos-26
-    timeout-minutes: 180
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -186,10 +186,16 @@ jobs:
                      if header.is_file()]
           if not headers:
               raise SystemExit('neither the SDK nor the toolchain holds c++/v1/__atomic/atomic_sync.h')
+          # Do not print the Apple header's digest or its body text: a public runner log is readable
+          # by anyone and indexed. Requiring the wait/notify lines is the check; the count is enough
+          # of a report.
+          counts = []
           for header in headers:
               text = header.read_text()
-              print(f'{header}: sha256 {hashlib.sha256(text.encode()).hexdigest()}')
-              print('\n'.join(line for line in text.splitlines() if 'contention' in line or 'notify' in line))
+              counts.append(len([line for line in text.splitlines() if 'contention' in line or 'notify' in line]))
+          if not any(counts):
+              raise SystemExit('no c++/v1 atomic header carries the wait/notify lines')
+          print(f'{len(headers)} headers carry the wait/notify lines ({sum(counts)} of them)')
           env = dict(os.environ, RUSTC_BOOTSTRAP='1', MACOSX_DEPLOYMENT_TARGET='27.0', SDKROOT=str(sdk))
           run('cargo', f'+{toolchain}', '-Z', 'build-std=std,panic_unwind', 'build', '--release', '--locked', '--lib',
               '--target', 'arm64e-apple-darwin', '--manifest-path', nm / 'rust/native-metal-v2-ffi/Cargo.toml',
@@ -274,7 +280,8 @@ jobs:
                              nm_names('-g', '--defined-only', *stubs))
               if not names:
                   raise SystemExit('nm -u of the link\'s objects and archives leaves no name the other stubs miss')
-              print('IOGPU names: ' + ', '.join(names))
+              # The names are Apple's private symbols; only their count belongs in a public log.
+              print(f'IOGPU names: {len(names)}')
               foreign = [name for name in names if 'IOGPU' not in name]
               if foreign:
                   raise SystemExit('the link leaves names that are not IOGPU\'s undefined: ' + ', '.join(foreign))
@@ -294,7 +301,8 @@ jobs:
               if classes:
                   lines.append('    objc-classes: [ ' + ', '.join(classes) + ' ]')
               (frameworks / 'IOGPU.framework/IOGPU.tbd').write_text('\n'.join(lines + ['...', '']))
-              print((frameworks / 'IOGPU.framework/IOGPU.tbd').read_text())
+              # The tbd body carries Apple's install name and its private symbol list: count, not text.
+              print(f'IOGPU.tbd: {(frameworks / "IOGPU.framework/IOGPU.tbd").stat().st_size} bytes')
               iogpu = {'source': 'stub', 'install_name': install, 'names': names}
           run(*link, '-F', frameworks, '-Wl,-weak_framework,IOGPU', '-o', executable)
           print(run(sys.executable, unixnu / 'scripts/rust-pac-rewrite.py', executable, link_map, rust_pac.name),
@@ -324,7 +332,9 @@ jobs:
                     'nativemetal': run('git', '-C', nm, 'rev-parse', 'HEAD').strip(), 'rust': toolchain,
                     'iogpu': iogpu, 'pac_renames': renames}
           (out / 'metal-bundle.json').write_text(json.dumps(report, indent=2) + '\n')
-          print(json.dumps(report, indent=2))
+          # The bundle's CDHash and its digests fingerprint Apple's SDK and this build: they stay in
+          # the encrypted json, not in a public log.
+          print(f'metal bundle: {report["executable_bytes"]} bytes, cdhash {cdhash[:8]}…')
           PY
       - name: trust cache
         working-directory: UniXNU
@@ -438,20 +448,44 @@ jobs:
                     'trustcache_sha256': digest(out / 'trustcache.bin'),
                     'ipsw_trustcache_sha256': digest(out / 'ipsw-trustcache.bin')}
           (out / 'boot-shims.json').write_text(json.dumps(report, indent=2) + '\n')
-          print(json.dumps(report, indent=2))
+          # The shims' CDHash and their digests fingerprint Apple's trust cache and this build: they
+          # stay in the encrypted json, not in a public log.
+          print(f'boot shims: {report["apfs_boot_util_bytes"]} bytes, cdhash {cdhash[:8]}…')
           PY
           cp ../out/metal/metal-bundle.tar ../out/metal/metal-bundle.json "$out/"
           cd "$out"
-          shasum -a 256 trustcache.bin ipsw-trustcache.bin.json boot-shims.bin boot-shims.json metal-bundle.tar \
-            metal-bundle.json
-          cat ipsw-trustcache.bin.json
+          # The plain objects' digests identify Apple's trust cache and this build's shims; they
+          # belong in the encrypted json, not in a log anyone can read.
           for f in trustcache.bin ipsw-trustcache.bin.json boot-shims.bin boot-shims.json metal-bundle.tar \
             metal-bundle.json; do
             age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o "$f.age" "$f"
+            rm -f "$f"
           done
           shasum -a 256 trustcache.bin.age ipsw-trustcache.bin.json.age boot-shims.bin.age boot-shims.json.age \
             metal-bundle.tar.age metal-bundle.json.age > SHA256SUMS
-          cat SHA256SUMS
+          echo "$(wc -l < SHA256SUMS) encrypted objects listed (digests are of .age files only)"
+      - name: redaction gate
+        run: |
+          set -euo pipefail
+          # Nothing leaves this runner in the clear: unencrypted artifacts, vendor firmware left in
+          # the checkout, and host paths or device identifiers in anything we still publish all stop
+          # the job instead of reaching a public artifact.
+          unencrypted=$(find out -type f ! -name '*.age' ! -name 'SHA256SUMS' | head -20)
+          if [ -n "$unencrypted" ]; then
+            echo 'refusing to upload unencrypted artifacts:'
+            echo "$unencrypted"
+            exit 1
+          fi
+          if grep -rlE '/Users/|serialno|unique-chip-id' out --include=SHA256SUMS; then
+            echo 'SHA256SUMS carries a host path or a device identifier'
+            exit 1
+          fi
+          firmware=$(find "$GITHUB_WORKSPACE" -maxdepth 4 \( -name '*.mbn' -o -name '*.fw' -o -name '*.tlv' \) | head -20)
+          if [ -n "$firmware" ]; then
+            echo 'vendor firmware must never be uploaded:'
+            echo "$firmware"
+            exit 1
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: trustcache
@@ -482,11 +516,12 @@ jobs:
           python3 ../device/scripts/pack-tb321fu-kernel.py ../out/kernel/kernel.macho ../out/kernel/kernel.lzma \
             | tee ../out/kernel/kernel-lzma.json
           cd ../out/kernel
-          shasum -a 256 kernel.macho kernel.lzma kernel.json kernel-lzma.json root-policies.bin source-storage.json
-          for f in kernel.macho kernel.lzma kernel.json kernel-lzma.json root-policies.bin source-storage.json; do age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o "$f.age" "$f"; done
+          for f in kernel.macho kernel.lzma kernel.json kernel-lzma.json root-policies.bin source-storage.json; do age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o "$f.age" "$f"; rm -f "$f"; done
+          # The kernel's own digest would fingerprint this build in a public log; the SHA256SUMS of
+          # the encrypted objects below is enough to check what we download.
           shasum -a 256 kernel.macho.age kernel.lzma.age kernel.json.age kernel-lzma.json.age root-policies.bin.age \
             source-storage.json.age > SHA256SUMS
-          cat SHA256SUMS
+          echo "$(wc -l < SHA256SUMS) encrypted objects listed (digests are of .age files only)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: kernel
@@ -500,17 +535,73 @@ jobs:
             out/kernel/root-policies.bin.age
             out/kernel/source-storage.json.age
             out/kernel/SHA256SUMS
+      # Our own fork carries these edits. (1) The upstream `kernel-logs` step uploaded the raw build
+      # logs in the clear; those logs carry Apple build paths and toolchain text, and public runner
+      # logs are readable by anyone and indexed. Logs are now scrubbed of any host path or identifier
+      # and encrypted to our own age key before they leave the runner.
+      - name: kernel logs (scrubbed, encrypted)
+        if: always()
+        run: |
+          set -euo pipefail
+          # The build writes one logs/ directory per configured target. Flatten them under b/, drop
+          # anything above 2 MiB (build systems occasionally leave a multi-hundred-megabyte log
+          # there), and remove every host path and device identifier before the archive is encrypted.
+          # The unencrypted archive lives in RUNNER_TEMP, never under out/, so the redaction gate
+          # that refuses plain files cannot be confused by it.
+          work=$RUNNER_TEMP/kernel-logs
+          if find UniXNU/out/tb321fu -type d -name logs 2>/dev/null | grep -q .; then
+            mkdir -p "$work/b"
+            find UniXNU/out/tb321fu -type d -name logs | while read -r dir; do
+              tar -C "$(dirname "$dir")" -czf "$work/b/logs-$(echo "$dir" | tr '/' '_').tar.gz" .
+            done
+            mkdir -p "$work/scrub"
+            find "$work/b" -name '*.tar.gz' -exec tar -xzf {} -C "$work/scrub" \; || true
+            find "$work/scrub" -type f -size +2M -delete || true
+            grep -rlI 'runners/private\|runners/hosted\|serialno\|unique-chip-id\|/Users/' "$work/scrub" \
+              | xargs -r sed -i -e 's|/Users/[^ ]*|<host-path>|g' \
+                -e 's|serialno[^ ]*|serialno<redacted>|g' \
+                -e 's|unique-chip-id[^ ]*|unique-chip-id<redacted>|g'
+            tar -C "$work" -czf "$work/scrubbed.tar.gz" scrub
+            mkdir -p out/kernel-logs
+            age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" \
+              -o out/kernel-logs/logs.tar.gz.age "$work/scrubbed.tar.gz"
+            shasum -a 256 out/kernel-logs/logs.tar.gz.age
+          else
+            echo 'no build logs to collect (the build failed before it wrote any)'
+          fi
+      - name: redaction gate
+        run: |
+          set -euo pipefail
+          # Nothing leaves this runner in the clear: unencrypted artifacts, vendor firmware left in
+          # the checkout, and host paths or device identifiers in anything we still publish all stop
+          # the job instead of reaching a public artifact.
+          unencrypted=$(find out -type f ! -name '*.age' ! -name 'SHA256SUMS' | head -20)
+          if [ -n "$unencrypted" ]; then
+            echo 'refusing to upload unencrypted artifacts:'
+            echo "$unencrypted"
+            exit 1
+          fi
+          if grep -rlE '/Users/|serialno|unique-chip-id' out --include=SHA256SUMS; then
+            echo 'SHA256SUMS carries a host path or a device identifier'
+            exit 1
+          fi
+          firmware=$(find "$GITHUB_WORKSPACE" -maxdepth 4 \( -name '*.mbn' -o -name '*.fw' -o -name '*.tlv' \) | head -20)
+          if [ -n "$firmware" ]; then
+            echo 'vendor firmware must never be uploaded:'
+            echo "$firmware"
+            exit 1
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: kernel-logs
+          name: kernel-logs-age
           retention-days: 3
           if-no-files-found: ignore
-          path: UniXNU/out/tb321fu/*/*/logs/
+          path: out/kernel-logs/logs.tar.gz.age
 
   seed:
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -628,12 +719,20 @@ jobs:
               if size != gib * 1024**3:
                   raise SystemExit(f'{name}: {size} bytes, not {gib} GiB')
           PY
-          shasum -a 256 data.dbr data-ram.dbr seed-check.json seed-check-ram.json system-tools.json
+          # Apple's binaries' digests do not belong in a public log; the encrypted objects' do.
+          # data.dbr is sparse: its logical size is DATA_GIB but only the written part costs disk.
+          # age reads it linearly, so the ciphertext is as large as the logical file: say what the
+          # runner actually has, so a disk failure in the log below names itself instead of guessing.
+          for f in data.dbr data-ram.dbr; do
+            echo "$f: logical $(stat -f %z "$f" 2>/dev/null || stat -c %z "$f") bytes, allocated $(du -k "$f" | cut -f1) KiB"
+          done
+          df -h "$GITHUB_WORKSPACE"
           for f in data.dbr data-ram.dbr seed-check.json seed-check-ram.json system-tools.json; do
             age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o "$f.age" "$f"
+            rm -f "$f"
           done
           shasum -a 256 data.dbr.age data-ram.dbr.age seed-check.json.age seed-check-ram.json.age system-tools.json.age > SHA256SUMS
-          cat SHA256SUMS
+          echo "$(wc -l < SHA256SUMS) encrypted objects listed (digests are of .age files only)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: data-seed
@@ -737,12 +836,12 @@ jobs:
           print(f'launchd: {len(found)} property lists, {sum(tasks(item["plist"]) for item in found)} tasks')
           PY
           cd "$out"
-          shasum -a 256 launchd launchd-plists.json launchd-extra.tar
+          # launchd and its plists are Apple's: no digest in a public log.
           for f in launchd launchd-plists.json launchd-extra.tar; do
             age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o "$f.age" "$f"
           done
           shasum -a 256 launchd.age launchd-plists.json.age launchd-extra.tar.age > SHA256SUMS
-          cat SHA256SUMS
+          echo "$(wc -l < SHA256SUMS) encrypted objects listed (digests are of .age files only)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: launchd

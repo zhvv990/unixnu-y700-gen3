@@ -105,38 +105,53 @@ jobs:
           python3 ../device/scripts/make-tb321fu-root-tables.py sign --unixnu . --tables ../out/tables \
             --image ../out/userdata/userdata-root.img --report ../out/userdata/userdata-root.json \
             --out ../out/root-policies
-          find ../out/root-policies -type f -exec shasum -a 256 {} +
+          # Our own fork: guard the signed headers first, then keep them only as an age archive —
+          # a public artifact store is not a place for Apple-derived policy tables in the clear.
+          python3 ../device/scripts/make-tb321fu-root-tables.py guard ../out/root-policies
+          find ../out/root-policies -type f -exec shasum -a 256 {} + > ../out/root-policies/SHA256SUMS
+          tar -C ../out -czf "$RUNNER_TEMP/root-policies.tar.gz" root-policies
+          age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o ../out/root-policies.age \
+            "$RUNNER_TEMP/root-policies.tar.gz"
+          rm -rf ../out/root-policies
       - name: check
         run: |
           set -euo pipefail
           py=$(command -v python3)
           policies=device/scripts/policies/${OS_PROFILE##*-}
           if [ "${{ inputs.sign }}" = true ]; then policies=out/root-policies; fi
+          # Our own fork: the check prints the root volume's contents; keep it in the encrypted
+          # report only.
           sudo "$py" device/scripts/check-tb321fu-userdata.py out/userdata/userdata-root.img out/userdata/userdata-root.json \
-            --policies "$policies" | tee out/userdata/userdata-check.json
+            --policies "$policies" > out/userdata/userdata-check.json
           cd out/userdata
           shasum -a 256 userdata-root.json userdata-check.json > SHA256SUMS
-          cat SHA256SUMS userdata-root.json
+          # Our own fork: the report names Apple's objects and this build, so it is encrypted like
+          # everything else instead of uploaded in the clear.
+          for f in userdata-root.json userdata-check.json; do
+            age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o "$f.age" "$f"
+            rm -f "$f"
+          done
+          shasum -a 256 userdata-root.json.age userdata-check.json.age > SHA256SUMS
+          echo "$(wc -l < SHA256SUMS) encrypted report objects listed"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: userdata-report
+          name: userdata-report-age
           retention-days: 3
           if-no-files-found: ignore
           path: |
-            out/userdata/userdata-root.json
-            out/userdata/userdata-check.json
+            out/userdata/userdata-root.json.age
+            out/userdata/userdata-check.json.age
             out/userdata/SHA256SUMS
-      - name: policy guard
-        if: inputs.sign
-        run: python3 device/scripts/make-tb321fu-root-tables.py guard out/root-policies
+      # The policy guard moved into the sign step: the folder it checks is encrypted and removed
+      # there, so a step after it would have nothing left to guard.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: inputs.sign
         with:
-          name: root-policies
+          name: root-policies-age
           retention-days: 3
           if-no-files-found: error
-          path: out/root-policies/
+          path: out/root-policies.age
       - name: encrypt
         if: inputs.upload
         run: |
@@ -145,7 +160,39 @@ jobs:
           df -h "$GITHUB_WORKSPACE"
           cd out/userdata
           age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o userdata-root.img.age userdata-root.img
-          ls -l userdata-root.img userdata-root.img.age
+          # Our own fork: the root image is never left in the clear where a later step could pick it
+          # up, and its size is checked against the artifact pool before anything is uploaded.
+          rm -f userdata-root.img
+          size=$(stat -f %z userdata-root.img.age 2>/dev/null || stat -c %s userdata-root.img.age)
+          echo "userdata-root.img.age is $size bytes"
+          if [ "$size" -gt 400000000 ]; then
+            echo 'The Free plan holds 500 MB of artifacts in total, and this file is far larger.'
+            echo 'Free the pool (delete old artifacts, or raise the retention to 1 day and download'
+            echo 'straight away) before running with upload=true; otherwise the job would stop half-way.'
+            exit 1
+          fi
+      - name: redaction gate
+        run: |
+          set -euo pipefail
+          # Nothing leaves this runner in the clear: unencrypted artifacts, vendor firmware left in
+          # the checkout, and host paths or device identifiers in anything we still publish all stop
+          # the job instead of reaching a public artifact.
+          unencrypted=$(find out -type f ! -name '*.age' ! -name 'SHA256SUMS' | head -20)
+          if [ -n "$unencrypted" ]; then
+            echo 'refusing to upload unencrypted artifacts:'
+            echo "$unencrypted"
+            exit 1
+          fi
+          if grep -rlE '/Users/|serialno|unique-chip-id' out --include=SHA256SUMS; then
+            echo 'SHA256SUMS carries a host path or a device identifier'
+            exit 1
+          fi
+          firmware=$(find "$GITHUB_WORKSPACE" -maxdepth 4 \( -name '*.mbn' -o -name '*.fw' -o -name '*.tlv' \) | head -20)
+          if [ -n "$firmware" ]; then
+            echo 'vendor firmware must never be uploaded:'
+            echo "$firmware"
+            exit 1
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: inputs.upload
         with:
@@ -155,4 +202,3 @@ jobs:
           compression-level: 0
           path: |
             out/userdata/userdata-root.img.age
-            out/userdata/userdata-root.json
