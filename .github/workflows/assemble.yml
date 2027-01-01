@@ -28,7 +28,7 @@ concurrency:
 
 env:
   OS_PROFILE: macos-27.3-26C5035r
-  CLANG_BIN: /opt/clangbin
+  CLANG_BIN: /opt/clangbin/
 
 jobs:
   assemble:
