@@ -463,6 +463,8 @@ jobs:
           print(f'boot shims: {report["apfs_boot_util_bytes"]} bytes, cdhash {cdhash[:8]}…')
           PY
           cp ../out/metal/metal-bundle.tar ../out/metal/metal-bundle.json "$out/"
+          # find below runs after this cd; an absolute path keeps it from re-resolving out/trustcache under itself.
+          out=$(cd "$out" && pwd)
           cd "$out"
           # The plain objects' digests identify Apple's trust cache and this build's shims; they
           # belong in the encrypted json, not in a log anyone can read.
