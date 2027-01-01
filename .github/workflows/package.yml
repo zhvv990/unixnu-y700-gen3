@@ -34,24 +34,23 @@ jobs:
           git clone --filter=blob:none https://github.com/UniXNU/UniXNU.git UniXNU
           git -C UniXNU checkout "$commit"
           git -C UniXNU submodule update --init --recursive --depth 1
-      - name: GopFramebuffer
+      - name: hand patches
         run: |
           set -euo pipefail
-          for patch in device/patches/gopframebuffer/*.patch; do
-            git -C UniXNU/drivers/GopFramebuffer apply --check "$GITHUB_WORKSPACE/$patch"
-            git -C UniXNU/drivers/GopFramebuffer apply "$GITHUB_WORKSPACE/$patch"
-            echo "applied $patch"
-          done
+          # The hand-applied patches of docs/llm/patches.md: the submodule files hold more than the
+          # gopframebuffer/ and armcpu/ series (ScaledPicture.h, system sleep), so apply them instead
+          # of the series, never both. AppleKeyStoreState goes to the commit the doc names.
+          git -C UniXNU/drivers/GopFramebuffer apply "$GITHUB_WORKSPACE/device/patches/submodules/GopFramebuffer.patch"
           git -C UniXNU/drivers/GopFramebuffer diff --stat
-      - name: ArmCpu
-        run: |
-          set -euo pipefail
-          for patch in device/patches/armcpu/*.patch; do
-            git -C UniXNU/drivers/ArmCpu apply --check "$GITHUB_WORKSPACE/$patch"
-            git -C UniXNU/drivers/ArmCpu apply "$GITHUB_WORKSPACE/$patch"
-            echo "applied $patch"
-          done
+          git -C UniXNU/drivers/ArmCpu apply "$GITHUB_WORKSPACE/device/patches/submodules/ArmCpu.patch"
           git -C UniXNU/drivers/ArmCpu diff --stat
+          git -C UniXNU/drivers/AppleKeyStoreState fetch --depth 1 origin 2051df32d057e101848fee7ed94020df1ddce129
+          git -C UniXNU/drivers/AppleKeyStoreState checkout FETCH_HEAD
+          git -C UniXNU/drivers/AppleKeyStoreState apply "$GITHUB_WORKSPACE/device/patches/submodules/AppleKeyStoreState.patch"
+          git -C UniXNU/drivers/ArmDTPlatform apply "$GITHUB_WORKSPACE/device/patches/submodules/ArmDTPlatform.patch"
+          git -C UniXNU/drivers/Adreno740 apply "$GITHUB_WORKSPACE"/device/patches/adreno740/*.patch
+          git -C UniXNU apply "$GITHUB_WORKSPACE"/device/patches/unixnu/{usb-power-and-user-ports,memory-9gib,kernel-file-names,nvram-room}.patch
+          git -C UniXNU status --short | head -40
       - name: tools
         run: |
           set -euo pipefail
@@ -478,6 +477,10 @@ jobs:
           # The metal build's intermediates stay on the runner; its two published files were just
           # encrypted above, so the redaction gate must not trip over the rest of out/metal.
           rm -rf ../metal
+          # The boot-shim build keeps its intermediate members, plists and stand-in under out/trustcache;
+          # only the six encrypted objects and their SHA256SUMS may leave the runner.
+          find "$out" -type f ! -name '*.age' ! -name 'SHA256SUMS' -delete
+          find "$out" -mindepth 1 -type d -empty -delete
       - name: redaction gate
         run: |
           set -euo pipefail
