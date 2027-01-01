@@ -440,13 +440,15 @@ jobs:
                   (folder / plist).write_bytes((device / 'package/LaunchDaemons' / plist).read_bytes())
                   (folder / plist).chmod(mode)
               return ('Library/LaunchDaemons', folder, *logs)
+          awake_jobs = ('awake', 'growdata', 'webcam')
           for why, text, pairs in (('without the plist', 'with the log stream job', logs),
                                    ('with the plist at mode 755', f'{stream} has mode 755',
-                                    daemons('daemons-755', {stream: 0o755, awake: 0o644})),
+                                    daemons('daemons-755', {stream: 0o755, **{f'org.unixnu.tb321fu.{job}.plist': 0o644 for job in awake_jobs}})),
                                    ('without the awake plist', 'and the awake job',
                                     daemons('daemons-stream', {stream: 0o644})),
                                    ('with the awake plist at mode 755', f'{awake} has mode 755',
-                                    daemons('daemons-awake-755', {stream: 0o644, awake: 0o755}))):
+                                    daemons('daemons-awake-755', {stream: 0o644, awake: 0o755,
+                                                                  **{f'org.unixnu.tb321fu.{job}.plist': 0o644 for job in ('growdata', 'webcam')}}))):
               runtime.script('addon-add-dir.py', shims, work / 'red.bin', *pairs)
               red = check.shim_failures((work / 'red.bin').read_bytes(), trust, True, awake=True)[0]
               if not any(text in line for line in red):
