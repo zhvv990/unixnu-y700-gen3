@@ -1,0 +1,302 @@
+# Copyright (c) 2026, UniXNU contributors. All rights reserved.
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Assemble the firmware and the bring-up stage images (boot.img per stage) on a Linux runner.
+# The kernel, trust cache, data seeds and launchd come from a package run's artifacts; the tablet's
+# proprietary inputs (device cache, avb test key, unique chip id, live FDT) come from the private
+# release y700-assets. Nothing here writes to the tablet.
+name: assemble
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'package run id for the kernel/trustcache/data-seed/launchd artifacts (empty: latest successful package run)'
+        required: false
+        default: ''
+      stages:
+        description: 'space separated stages to assemble'
+        required: false
+        default: '2 3 4 4-smp 4b 5a-hc 5a-smmu 5a 5c 6a 6b 6c-first 6c 7c-first 7c 7f-first 7f 7g-first 7g 7i-first 7i 7j-first 7j 7k-first 7k 7l-first 7l 7m-first 7m 7n-first 7n 7o-first 7o 7p-first 7p'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: assemble-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  OS_PROFILE: macos-27.3-26C5035r
+  CLANG_BIN: /opt/clangbin
+
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: device
+          persist-credentials: false
+      - name: tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates curl git xz-utils lz4 zstd bzip2 file \
+            python3 python3-venv make gcc g++ bison flex libssl-dev \
+            device-tree-compiler mtools cmake ninja-build pkg-config \
+            uuid-dev nasm acpica-tools age
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-22 lld-22 llvm-22 llvm-tools-22
+          sudo mkdir -p /opt/clangbin
+          for t in clang lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy llvm-readelf; do
+            test -x "/usr/lib/llvm-22/bin/$t" || { echo "missing $t in llvm-22"; exit 1; }
+            sudo ln -sf "/usr/lib/llvm-22/bin/$t" "/opt/clangbin/$t"
+            sudo ln -sf "/usr/lib/llvm-22/bin/$t" "/usr/local/bin/$t"
+          done
+          /opt/clangbin/clang --version | head -1
+          /opt/clangbin/lld-link --version | head -1
+          git clone --depth 1 https://android.googlesource.com/platform/external/avb /opt/avb
+          sudo ln -sf /opt/avb/avbtool /usr/local/bin/avbtool
+          git clone --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg /opt/mkbootimg
+          sudo ln -sf /opt/mkbootimg/mkbootimg.py /usr/local/bin/mkbootimg
+          sudo chmod +x /opt/avb/avbtool /opt/mkbootimg/mkbootimg.py
+          avbtool --help | head -2
+          mkbootimg --help | head -3
+          age --version
+          dtc --version
+      - name: UniXNU
+        run: |
+          set -euo pipefail
+          commit=$(python3 -c 'import tomllib; print(tomllib.load(open("device/upstream.toml", "rb"))["unixnu"]["commit"])')
+          git clone --filter=blob:none https://github.com/UniXNU/UniXNU.git UniXNU
+          git -C UniXNU checkout "$commit"
+          git -C UniXNU submodule update --init --recursive --depth 1
+      - name: uefi-sheng
+        run: |
+          set -euo pipefail
+          commit=$(python3 -c 'import tomllib; print(tomllib.load(open("device/upstream.toml", "rb"))["uefi"]["commit"])')
+          git init uefi-sheng
+          git -C uefi-sheng remote add origin https://github.com/UniXNU/uefi-sheng.git
+          git -C uefi-sheng fetch --depth 1 origin "$commit"
+          git -C uefi-sheng checkout FETCH_HEAD
+          git -C uefi-sheng submodule update --init --recursive --depth 1
+          test "$(git -C uefi-sheng rev-parse HEAD)" = "$commit"
+      - name: private inputs
+        env:
+          GH_TOKEN: ${{ secrets.Y700_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/priv" keys
+          gh release download y700-assets --repo zhvv990/y700-private \
+            --pattern 'device-cache.tar.gz' --pattern 'testkey_rsa4096.pem' \
+            --pattern 'unique-chip-id' --pattern 'live.fdt' \
+            --dir "$RUNNER_TEMP/priv" --clobber
+          tar -xzf "$RUNNER_TEMP/priv/device-cache.tar.gz" -C device/.cache
+          cp "$RUNNER_TEMP/priv/testkey_rsa4096.pem" "$RUNNER_TEMP/priv/unique-chip-id" keys/
+          dtc -I dtb -O dts -o keys/live.dts "$RUNNER_TEMP/priv/live.fdt"
+          ls -l keys device/.cache/firmware device/.cache/firmware/dtb device/.cache/firmware/novatek \
+            device/.cache/tb321fu-sensor-reg
+      - name: local config
+        run: |
+          set -euo pipefail
+          cat > device/local.toml <<'EOF'
+          [[source]]
+          kind = "refer"
+          name = "edk2"
+          local = "../uefi-sheng/Mu_Basecore"
+          EOF
+          cat device/local.toml
+      - name: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run="${{ inputs.run_id }}"
+          if [ -z "$run" ]; then
+            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow package.yml --status success --limit 1 \
+              --json databaseId --jq '.[0].databaseId')
+          fi
+          test -n "$run"
+          echo "package run: $run"
+          printf '%s\n' "${{ secrets.Y700_AGE_IDENTITY }}" > "$RUNNER_TEMP/age-identity.txt"
+          chmod 600 "$RUNNER_TEMP/age-identity.txt"
+          for name in kernel trustcache data-seed launchd; do
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$name" -D "out/$name"
+            ( cd "out/$name"; sha256sum -c SHA256SUMS )
+            for f in "out/$name"/*.age; do
+              age -d -i "$RUNNER_TEMP/age-identity.txt" -o "${f%.age}" "$f"
+            done
+          done
+          ls -l out/kernel out/trustcache out/data-seed out/launchd
+      - name: firmware
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rev=$(git -C device rev-parse --short HEAD)
+          python3 device/scripts/build-tb321fu-firmware.py --unixnu "$PWD/UniXNU" --uefi "$PWD/uefi-sheng" \
+            --record "$PWD/out/firmware" --revision "$rev" --target DEBUG -j "$(nproc)"
+          ls -l out/firmware
+      - name: stages
+        run: |
+          set -uo pipefail
+          cp device/board.toml "$RUNNER_TEMP/board.toml"
+          # kernel_args: usb-console=1 is per stage (4..7p only), so it is passed with --kernel-arg.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('device/board.toml')
+          t = p.read_text()
+          old = 'kernel_args = ["uefi-watchdog=1", "autoreset=2400", "usb-console=1"]'
+          new = 'kernel_args = ["uefi-watchdog=1", "autoreset=2400"]'
+          assert old in t
+          p.write_text(t.replace(old, new))
+          PY
+          work=$(cd UniXNU && ./unixnu status --json -D ../device --os "$OS_PROFILE" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
+          case "$work" in /*) ;; *) work="$PWD/UniXNU/$work" ;; esac
+          echo "work: $work"
+          mkdir -p out/stages
+          stage_args() {
+            python3 - "$1" <<'PY'
+          import importlib.util, sys
+          from pathlib import Path
+          root = Path('device/scripts').resolve()
+          sys.path.insert(0, str(root))
+          spec = importlib.util.spec_from_file_location('check', root / 'check-tb321fu-payload.py')
+          check = importlib.util.module_from_spec(spec); spec.loader.exec_module(check)
+          stage = sys.argv[1]
+          wanted = dict(check.expected(stage))
+          for name, pairs in check.REQUIRED.items():
+              for wants, stages in pairs:
+                  if stage in stages:
+                      wanted.setdefault(name, wants[0])
+          print(' '.join(f'{k}={v}' for k, v in wanted.items()))
+          PY
+          }
+          build_addon() {
+            local stage=$1 out=$2
+            local fw=""
+            case "$stage" in
+              7i-first|7i) fw=GMU ;;
+              7j-first|7j) fw=GMU_SQE ;;
+              7k-first|7k) fw=GMU_SQE_ZAP ;;
+              7l-first|7l|7m-first|7m|7n-first|7n|7o-first|7o|7p-first|7p) fw=GMU_SQE_ZAP_BUNDLE ;;
+            esac
+            cp out/trustcache/boot-shims.bin "$out/addon.bin"
+            if [ -n "$fw" ]; then
+              rm -rf "$out/addon-src" "$out/bundle-src"
+              mkdir -p "$out/addon-src/firmware"
+              cp device/.cache/firmware/gmu_gen70900.bin "$out/addon-src/firmware/"
+              case "$fw" in *SQE*) cp device/.cache/firmware/gen70900_sqe.fw "$out/addon-src/firmware/";; esac
+              case "$fw" in *ZAP*) cp device/.cache/firmware/gen70900_zap.mbn "$out/addon-src/firmware/";; esac
+              python3 UniXNU/scripts/addon-add-dir.py "$out/addon.bin" "$out/addon.bin.tmp" \
+                firmware "$out/addon-src/firmware"
+              mv "$out/addon.bin.tmp" "$out/addon.bin"
+            fi
+            if [ "$fw" = GMU_SQE_ZAP_BUNDLE ]; then
+              mkdir -p "$out/bundle-src"
+              tar -xf out/trustcache/metal-bundle.tar -C "$out/bundle-src"
+              : > "$out/bundle-src/NativeAdrenoMetal.publish"
+              python3 UniXNU/scripts/addon-add-dir.py "$out/addon.bin" "$out/addon.bin.tmp" \
+                GPUBundles "$out/bundle-src"
+              mv "$out/addon.bin.tmp" "$out/addon.bin"
+            fi
+          }
+          failed=""
+          for stage in ${{ inputs.stages }}; do
+            echo "===== stage $stage ====="
+            out="out/stages/$stage"
+            rm -rf "$out"; mkdir -p "$out"
+            cp "$RUNNER_TEMP/board.toml" device/board.toml
+            case "$stage" in
+              4-smp|7o*|7p*) sed -i 's#device:dts/tb321fu-one-core.dts#device:dts/tb321fu.dts#' device/board.toml ;;
+            esac
+            args=$(stage_args "$stage") || { echo "args failed"; failed="$failed $stage"; continue; }
+            karg=(); for x in $args; do karg+=(--kernel-arg "$x"); done
+            if [ "$stage" = "2" ]; then
+              kernel="$PWD/out/kernel/kernel.lzma"
+            else
+              if ! python3 device/scripts/prepare-tb321fu-kernel.py out/kernel/kernel.macho \
+                  "$out/kernel-probe.lzma" --unixnu "$PWD/UniXNU" --uefi "$PWD/uefi-sheng" "${karg[@]}" \
+                  > "$out/prepare.json" 2> "$out/prepare.err"; then
+                echo "prepare failed"; cat "$out/prepare.err"; failed="$failed $stage"; continue
+              fi
+              kernel="$PWD/$out/kernel-probe.lzma"
+            fi
+            seed=out/data-seed/data-ram.dbr
+            case "$stage" in 6c-first|6c|7*) seed=out/data-seed/data.dbr ;; esac
+            addon=""
+            case "$stage" in
+              6a|6b|6c-first|6c|7*)
+                build_addon "$stage" "$out"
+                addon="$PWD/$out/addon.bin" ;;
+            esac
+            if ! ( cd UniXNU && env UNIXNU_UEFI="$PWD/../uefi-sheng" \
+                UNIXNU_UNIQUE_CHIP_ID="$(cat ../keys/unique-chip-id)" \
+                ./unixnu build payload -D ../device --os "$OS_PROFILE" --kernel "$kernel" \
+                --trust-cache ../out/trustcache/trustcache.bin --data-ramdisk "../$seed" \
+                ${addon:+--gpu-addon "$addon"} "${karg[@]}" > "../$out/payload.log" 2>&1 ); then
+              echo "payload failed"; tail -20 "$out/payload.log"; failed="$failed $stage"; continue
+            fi
+            cp "$work/payload/payload.img" "$out/payload.img"
+            check=()
+            [ "$stage" != "2" ] && check+=(--prepared "$out/kernel-probe.lzma.json")
+            check+=(--kernel "$kernel" --trust-cache "$PWD/out/trustcache/trustcache.bin" --data-ramdisk "$PWD/$seed")
+            case "$stage" in
+              6a|6b|6c-first|6c|7*)
+                check+=(--root-policies "$PWD/out/kernel/root-policies.bin"
+                  --storage-report "$PWD/out/kernel/source-storage.json" --gpu-addon "$addon") ;;
+            esac
+            if ! python3 device/scripts/check-tb321fu-payload.py "$out/payload.img" --stage "$stage" \
+                --unique-chip-id-file keys/unique-chip-id "${check[@]}" > "$out/check-payload.json" 2>&1; then
+              echo "payload check failed"; tail -20 "$out/check-payload.json"; failed="$failed $stage"; continue
+            fi
+            if ! python3 device/scripts/check-tb321fu-adt.py --payload "$out/payload.img" \
+                --live-dts keys/live.dts > "$out/check-adt.json" 2>&1; then
+              echo "adt check failed"; tail -20 "$out/check-adt.json"; failed="$failed $stage"; continue
+            fi
+            if ! python3 device/scripts/build-tb321fu-bootimg.py --unixnu "$PWD/UniXNU" --uefi "$PWD/uefi-sheng" \
+                --firmware "$PWD/out/firmware" --ramdisk "$out/payload.img" \
+                --avb-key keys/testkey_rsa4096.pem --out "$out/boot.img" > "$out/bootimg.json" 2>&1; then
+              echo "bootimg failed"; tail -20 "$out/bootimg.json"; failed="$failed $stage"; continue
+            fi
+            avbtool verify_image --image "$out/boot.img" --key keys/testkey_rsa4096.pem > "$out/verify.txt" 2>&1 \
+              || { echo "avbtool verify failed"; failed="$failed $stage"; continue; }
+            echo "stage $stage READY: $(sha256sum "$out/boot.img" | cut -c1-16)"
+          done
+          cp "$RUNNER_TEMP/board.toml" device/board.toml
+          ( cd out/stages && sha256sum */boot.img 2>/dev/null > SHA256SUMS-stages.txt || true )
+          cat out/stages/SHA256SUMS-stages.txt || true
+          if [ -n "$failed" ]; then
+            echo "failed stages:$failed"
+            exit 1
+          fi
+      - name: publish images
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.Y700_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag=y700-assets
+          gh release view "$tag" --repo zhvv990/y700-private >/dev/null 2>&1 \
+            || gh release create "$tag" --repo zhvv990/y700-private --title 'Y700 private assets' \
+                 --notes 'Private inputs and assembled stage images for the Y700 port.'
+          mkdir -p out/publish
+          for d in out/stages/*/; do
+            s=$(basename "$d")
+            [ -f "$d/boot.img" ] || continue
+            cp "$d/boot.img" "out/publish/boot-$s.img"
+          done
+          ls -l out/publish || true
+          if ls out/publish/boot-*.img >/dev/null 2>&1; then
+            gh release upload "$tag" out/publish/boot-*.img --repo zhvv990/y700-private --clobber
+          fi
+          if [ -f out/stages/SHA256SUMS-stages.txt ]; then
+            gh release upload "$tag" out/stages/SHA256SUMS-stages.txt --repo zhvv990/y700-private --clobber
+          fi

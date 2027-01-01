@@ -187,25 +187,28 @@ jobs:
           # stream is a gzip of the image, then age: download = cat parts | age -d | gunzip.
           mkdir -p ../userdata-parts
           rm -f ../userdata-parts/*
-          mkfifo ../userdata-parts/stream
-          ( gzip -1 -c userdata-root.img \
-              | age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" \
-              > ../userdata-parts/stream ) &
+          # Our own fork: stream the image through gzip and age into a regular file. A fifo would
+          # block the reader forever once the writer closed (the first version hung on its second
+          # read); the image is mostly zeros, so the compressed stream fits on the runner disk.
+          gzip -1 -c userdata-root.img \
+            | age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" \
+            > ../userdata-parts/stream
+          rm -f userdata-root.img
+          split -b 1900m ../userdata-parts/stream ../userdata-parts/part-
+          rm -f ../userdata-parts/stream
           i=0
-          while :; do
+          for f in ../userdata-parts/part-*; do
             p=$(printf 'userdata-root.img.gz.age.part-%03d' "$i")
-            dd if=../userdata-parts/stream of="../userdata-parts/$p" bs=1m count=1900 2>/dev/null || true
-            [ -s "../userdata-parts/$p" ] || { rm -f "../userdata-parts/$p"; break; }
+            mv "$f" "../userdata-parts/$p"
             gh release upload y700-assets -R zhvv990/y700-private --clobber "../userdata-parts/$p"
             (cd ../userdata-parts && shasum -a 256 "$p") >> SHA256SUMS
             rm -f "../userdata-parts/$p"
             echo "uploaded part $i"
             i=$((i+1))
           done
-          wait
-          rm -f ../userdata-parts/stream
-          rm -f userdata-root.img
           echo "uploaded $i parts"
+          # Our own fork: the table names are not published and the gate below would refuse them.
+          rm -rf ../out/tables
       - name: redaction gate
         run: |
           set -euo pipefail
