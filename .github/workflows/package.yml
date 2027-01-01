@@ -405,8 +405,20 @@ jobs:
           stand_in = json.loads((work / 'absent/report.json').read_text())['cdhash']
           runtime.script('addon-add-dir.py', shims, work / 'stand-in.bin', 'bin', work / 'absent/bin')
           shims = work / 'stand-in.bin'
-          runtime.script('addon-add-dir.py', shims, addon, 'Library/LaunchDaemons', device / 'package/LaunchDaemons',
-                         *logs)
+          # Only the awake job's own daemons ride in the shim: package/LaunchDaemons also holds the account, Wi-Fi
+          # and extras jobs, and the payload check wants a whole group or none of it (account needs its helper
+          # scripts, Wi-Fi needs firmware this stage must not pin). It also wants the awake job's agent next to its
+          # daemons, so stage the folder's four and the agent, and add the stage twice with its two prefixes.
+          stage, agent = work / 'boot-daemons', work / 'boot-agents'
+          stage.mkdir()
+          agent.mkdir()
+          for name in ('logstream', 'awake', 'growdata', 'webcam'):
+              plist = f'org.unixnu.tb321fu.{name}.plist'
+              (stage / plist).write_bytes((device / 'package/LaunchDaemons' / plist).read_bytes())
+          (agent / 'org.unixnu.tb321fu.loginturn.plist').write_bytes(
+              (device / 'package/LaunchAgents/org.unixnu.tb321fu.loginturn.plist').read_bytes())
+          runtime.script('addon-add-dir.py', shims, addon, 'Library/LaunchDaemons', stage,
+                         'Library/LaunchAgents', agent, *logs)
           shim = work / 'boot-shims/bootshim/apfs_boot_util'
           cdhash = runtime.verified_cdhash(shim)
           computed = check.cdhash(shim.read_bytes())

@@ -508,13 +508,17 @@ def shim_failures(addon, trust, logs=False, firmware=(), metal=False, awake=Fals
     entries = trust_entries(trust)
     failures = account_failures(files) + wifi_failures(files, entries) + sound_failures(files) + speaker_failures(files, entries) + video_failures(files, entries) + (bundle_failures(files, entries) if metal else [])
     others = sorted(name for name in files if not name.startswith(BUNDLES))
-    taken = [sorted([SHIM, *pinned, *held, *woken]) for held in ([*LOGS], *([] if logs else [[]]))
+    taken = [sorted([SHIM, STAND_IN, *pinned, *held, *woken]) for held in ([*LOGS], *([] if logs else [[]]))
              for woken in ([*AWAKE], *([] if awake else [[]]))]
     if others not in taken:
         shim = ' and '.join([SHIM, *pinned])
         wanted = f'{shim} with the log stream job' if logs else f'{shim} alone or with the log stream job'
         wanted += ' and the awake job' if awake else ', with or without the awake job'
         return failures + [f'the GPU addon holds {others}, not {wanted}'], None
+    # The kernel runs the stand-in in place of the two services it refuses (deny-exec); without it who asks them
+    # waits for ever, so a boot shim without it is a fault, not a smaller shim.
+    if STAND_IN not in files:
+        failures.append(f'the GPU addon lacks {STAND_IN}')
     mode, body = files[SHIM]
     failures += [] if mode == SHIM_MODE else [f'{SHIM} has mode {mode:o}, not {SHIM_MODE:o}']
     for name, want_mode, size, digest in firmware:
