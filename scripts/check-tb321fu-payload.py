@@ -96,8 +96,10 @@ GMU_FIRMWARE = ('firmware/gmu_gen70900.bin', 0o644, 78588,
                 '9685f62c42543befcaee68d25355e16bf55cdb0d573bddcc9f6633f59eec3f72')
 SQE_FIRMWARE = ('firmware/gen70900_sqe.fw', 0o644, 85044,
                 'a739a1ef14e4418c5a1f1e1da444deb71aeeb4a31370ab41a4dddf378ab5683d')
+# This tablet's own Lenovo-signed file from /vendor/firmware; the ZUXOS 1.1.10.308
+# units differ in this one from the tablet the port was developed on.
 ZAP_FIRMWARE = ('firmware/gen70900_zap.mbn', 0o644, 12088,
-                '8d0a7668fc4c432d73d2b64782d0e6a6c5c0aa211219461d454e4ecf3322c1f8')
+                '8fde8e94ffede22c2435721994377d0053346b3073bb5c2236cf320036e972e9')
 FIRMWARE_STAGES = {'7i-first': (GMU_FIRMWARE,), '7i': (GMU_FIRMWARE,), '7j-first': (GMU_FIRMWARE, SQE_FIRMWARE),
                    '7j': (GMU_FIRMWARE, SQE_FIRMWARE), '7k-first': (GMU_FIRMWARE, SQE_FIRMWARE, ZAP_FIRMWARE),
                    '7k': (GMU_FIRMWARE, SQE_FIRMWARE, ZAP_FIRMWARE),
