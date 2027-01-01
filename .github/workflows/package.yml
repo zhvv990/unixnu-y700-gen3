@@ -44,6 +44,7 @@ jobs:
           # memory-map check, and the stock 006.dtb. They never live in this public repository.
           gh release download y700-assets --repo zhvv990/y700-private --pattern device-cache.tar.gz \
             --dir "$RUNNER_TEMP" --clobber
+          mkdir -p device/.cache
           tar -xzf "$RUNNER_TEMP/device-cache.tar.gz" -C device/.cache
           ls -l device/.cache/firmware device/.cache/firmware/dtb device/.cache/firmware/novatek \
             device/.cache/tb321fu-sensor-reg
@@ -73,11 +74,16 @@ jobs:
         env:
           AGE_VERSION: 1.4.0
           AGE_SHA256: 4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876
+          AGE_SHA256_X86_64: 1e85787809b37cd1917f67029f47f47ee9c9940545beb1f60e08ee5feac3fade
         run: |
           set -euo pipefail
-          archive=age-v${AGE_VERSION}-darwin-arm64.tar.gz
+          if [ "$(uname -m)" = arm64 ]; then
+            archive=age-v${AGE_VERSION}-darwin-arm64.tar.gz; sha=$AGE_SHA256
+          else
+            archive=age-v${AGE_VERSION}-darwin-amd64.tar.gz; sha=$AGE_SHA256_X86_64
+          fi
           curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/FiloSottile/age/releases/download/v$AGE_VERSION/$archive"
-          echo "$AGE_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 -c
+          echo "$sha  $RUNNER_TEMP/$archive" | shasum -a 256 -c
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/age/age" --version
@@ -655,9 +661,14 @@ jobs:
           IPSW_SHA256: f72b28f75208f72a2771c089a4110998a860ef5facf62835eaac545cae3e98d9
         run: |
           set -euo pipefail
-          archive=ipsw_${IPSW_VERSION}_macOS_arm64_extras.tar.gz
+          if [ "$(uname -m)" = arm64 ]; then
+            archive=ipsw_${IPSW_VERSION}_macOS_arm64_extras.tar.gz; sha=$IPSW_SHA256
+          else
+            archive=ipsw_${IPSW_VERSION}_macOS_x86_64_extras.tar.gz
+            sha=21f8eff646f3a6003056d8338a94d1d567cf066449d774f51758953834787515
+          fi
           curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/blacktop/ipsw/releases/download/v$IPSW_VERSION/$archive"
-          echo "$IPSW_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 -c
+          echo "$sha  $RUNNER_TEMP/$archive" | shasum -a 256 -c
           mkdir "$RUNNER_TEMP/ipsw"
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/ipsw"
           echo "$RUNNER_TEMP/ipsw" >> "$GITHUB_PATH"
@@ -666,11 +677,16 @@ jobs:
         env:
           AGE_VERSION: 1.4.0
           AGE_SHA256: 4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876
+          AGE_SHA256_X86_64: 1e85787809b37cd1917f67029f47f47ee9c9940545beb1f60e08ee5feac3fade
         run: |
           set -euo pipefail
-          archive=age-v${AGE_VERSION}-darwin-arm64.tar.gz
+          if [ "$(uname -m)" = arm64 ]; then
+            archive=age-v${AGE_VERSION}-darwin-arm64.tar.gz; sha=$AGE_SHA256
+          else
+            archive=age-v${AGE_VERSION}-darwin-amd64.tar.gz; sha=$AGE_SHA256_X86_64
+          fi
           curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/FiloSottile/age/releases/download/v$AGE_VERSION/$archive"
-          echo "$AGE_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 -c
+          echo "$sha  $RUNNER_TEMP/$archive" | shasum -a 256 -c
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/age/age" --version
