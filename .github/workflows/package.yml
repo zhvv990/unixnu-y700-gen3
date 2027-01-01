@@ -75,17 +75,23 @@ jobs:
       - name: tools
         run: |
           set -euo pipefail
-          # Homebrew publishes no x86_64 bottles for llvm on macOS 26; the image already ships llvm@20,
-          # cmake and ninja.
-          brew install dtc mtools glslang
-          command -v cmake >/dev/null || brew install cmake
-          command -v ninja >/dev/null || brew install ninja
+          # Homebrew publishes no x86_64 bottles for llvm or glslang on macOS 26, so `brew install`
+          # would compile them from source for an hour. The image already ships llvm@20, cmake and
+          # ninja; glslang is a universal prebuilt. dtc and mtools are only used by the image steps,
+          # not by the kernel job.
           if [ -d "$(brew --prefix llvm@20)" ] && [ ! -e "$(brew --prefix)/opt/llvm" ]; then
             sudo ln -s "$(brew --prefix llvm@20)" "$(brew --prefix)/opt/llvm"
           fi
-          brew list --versions dtc cmake mtools glslang ninja
+          GLS=16.7.0
+          curl -fsSL -o "$RUNNER_TEMP/glslang.tar.gz" \
+            "https://github.com/KhronosGroup/glslang/releases/download/$GLS/glslang-$GLS-macos-universal-release.tar.gz"
+          mkdir -p "$RUNNER_TEMP/glslang"
+          tar -xzf "$RUNNER_TEMP/glslang.tar.gz" -C "$RUNNER_TEMP/glslang"
+          echo "$RUNNER_TEMP/glslang/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/glslang/bin/glslangValidator" --version | head -1
           "$(brew --prefix llvm)/bin/llvm-objcopy" --version
-          glslangValidator --version | head -1
+          cmake --version | head -1
+          ninja --version
       - name: age
         env:
           AGE_VERSION: 1.4.0
