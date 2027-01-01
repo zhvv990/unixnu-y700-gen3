@@ -34,6 +34,22 @@ jobs:
         with:
           path: device
           persist-credentials: false
+      - name: free disk
+        run: |
+          set -euo pipefail
+          df -h /
+          # Our own fork: the userdata image is larger than the free space a stock runner reports.
+          # Remove what this job never uses: every Xcode except the one DEVELOPER_DIR points at,
+          # simulator runtimes, and caches.
+          dev="$DEVELOPER_DIR"
+          [ -d "$dev" ] || dev=$(xcode-select -p)
+          keep=$(basename "$(dirname "$dev")")
+          for app in /Applications/Xcode*.app; do
+            [ "$(basename "$app")" = "$keep" ] || sudo rm -rf "$app"
+          done
+          sudo rm -rf /Library/Developer/CoreSimulator /Library/Developer/CoreSimulator/Profiles
+          rm -rf ~/Library/Developer/CoreSimulator ~/Library/Caches/Homebrew ~/Library/Caches/pip
+          df -h /
       - name: UniXNU
         run: |
           set -euo pipefail
@@ -154,23 +170,42 @@ jobs:
           path: out/root-policies.age
       - name: encrypt
         if: inputs.upload
+        env:
+          GH_TOKEN: ${{ secrets.Y700_TOKEN }}
         run: |
           set -euo pipefail
           rm -rf "${GITHUB_WORKSPACE:?}/UniXNU/out/ipsw"
           df -h "$GITHUB_WORKSPACE"
           cd out/userdata
-          age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o userdata-root.img.age userdata-root.img
+          gh release view y700-assets -R zhvv990/y700-private >/dev/null 2>&1 || \
+            gh release create y700-assets -R zhvv990/y700-private --title "y700 private assets" \
+              --notes "Encrypted build assets for the Y700 macOS port; not for publication."
           # Our own fork: the root image is never left in the clear where a later step could pick it
-          # up, and its size is checked against the artifact pool before anything is uploaded.
+          # up. It is far larger than the artifact pool and the runner's free space, so it is
+          # compressed and encrypted as one stream, cut into 1900 MB pieces, and each piece is
+          # uploaded to the private asset store and removed before the next one is finished. The
+          # stream is a gzip of the image, then age: download = cat parts | age -d | gunzip.
+          mkdir -p ../userdata-parts
+          rm -f ../userdata-parts/*
+          mkfifo ../userdata-parts/stream
+          ( gzip -1 -c userdata-root.img \
+              | age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" \
+              > ../userdata-parts/stream ) &
+          i=0
+          while :; do
+            p=$(printf 'userdata-root.img.gz.age.part-%03d' "$i")
+            dd if=../userdata-parts/stream of="../userdata-parts/$p" bs=1m count=1900 2>/dev/null || true
+            [ -s "../userdata-parts/$p" ] || { rm -f "../userdata-parts/$p"; break; }
+            gh release upload y700-assets -R zhvv990/y700-private --clobber "../userdata-parts/$p"
+            (cd ../userdata-parts && shasum -a 256 "$p") >> SHA256SUMS
+            rm -f "../userdata-parts/$p"
+            echo "uploaded part $i"
+            i=$((i+1))
+          done
+          wait
+          rm -f ../userdata-parts/stream
           rm -f userdata-root.img
-          size=$(stat -f %z userdata-root.img.age 2>/dev/null || stat -c %s userdata-root.img.age)
-          echo "userdata-root.img.age is $size bytes"
-          if [ "$size" -gt 400000000 ]; then
-            echo 'The Free plan holds 500 MB of artifacts in total, and this file is far larger.'
-            echo 'Free the pool (delete old artifacts, or raise the retention to 1 day and download'
-            echo 'straight away) before running with upload=true; otherwise the job would stop half-way.'
-            exit 1
-          fi
+          echo "uploaded $i parts"
       - name: redaction gate
         run: |
           set -euo pipefail
@@ -193,12 +228,3 @@ jobs:
             echo "$firmware"
             exit 1
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: inputs.upload
-        with:
-          name: userdata-root
-          retention-days: 3
-          if-no-files-found: error
-          compression-level: 0
-          path: |
-            out/userdata/userdata-root.img.age
