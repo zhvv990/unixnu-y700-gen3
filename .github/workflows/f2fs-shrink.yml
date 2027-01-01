@@ -1,0 +1,42 @@
+# Copyright (c) 2026, UniXNU contributors. All rights reserved.
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+name: f2fs-shrink
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: device
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu
+          aarch64-linux-gnu-gcc --version
+      - name: fetch f2fs-shrink.c
+        run: |
+          set -euo pipefail
+          commit=$(python3 -c 'import tomllib; print(tomllib.load(open("device/upstream.toml", "rb"))["unixnu"]["commit"])')
+          curl -fsSL -o f2fs-shrink.c "https://raw.githubusercontent.com/UniXNU/UniXNU/$commit/scripts/dual_sys/f2fs-shrink.c"
+          sha256sum f2fs-shrink.c
+      - name: build
+        run: |
+          set -euo pipefail
+          aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -o f2fs-shrink f2fs-shrink.c
+          file f2fs-shrink
+          sha256sum f2fs-shrink
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: f2fs-shrink
+          retention-days: 3
+          if-no-files-found: error
+          path: f2fs-shrink

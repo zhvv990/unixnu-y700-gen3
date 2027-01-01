@@ -475,13 +475,16 @@ jobs:
           shasum -a 256 trustcache.bin.age ipsw-trustcache.bin.json.age boot-shims.bin.age boot-shims.json.age \
             metal-bundle.tar.age metal-bundle.json.age > SHA256SUMS
           echo "$(wc -l < SHA256SUMS) encrypted objects listed (digests are of .age files only)"
+          # The metal build's intermediates stay on the runner; its two published files were just
+          # encrypted above, so the redaction gate must not trip over the rest of out/metal.
+          rm -rf ../metal
       - name: redaction gate
         run: |
           set -euo pipefail
           # Nothing leaves this runner in the clear: unencrypted artifacts, vendor firmware left in
           # the checkout, and host paths or device identifiers in anything we still publish all stop
           # the job instead of reaching a public artifact.
-          unencrypted=$(find out -type f ! -name '*.age' ! -name 'SHA256SUMS' | head -20)
+          unencrypted=$(find out -type f ! -name '*.age' ! -name 'SHA256SUMS' | head -20 || true)
           if [ -n "$unencrypted" ]; then
             echo 'refusing to upload unencrypted artifacts:'
             echo "$unencrypted"
@@ -491,7 +494,7 @@ jobs:
             echo 'SHA256SUMS carries a host path or a device identifier'
             exit 1
           fi
-          firmware=$(find "$GITHUB_WORKSPACE" -maxdepth 4 \( -name '*.mbn' -o -name '*.fw' -o -name '*.tlv' \) | head -20)
+          firmware=$(find "$GITHUB_WORKSPACE" -maxdepth 4 \( -name '*.mbn' -o -name '*.fw' -o -name '*.tlv' \) | head -20 || true)
           if [ -n "$firmware" ]; then
             echo 'vendor firmware must never be uploaded:'
             echo "$firmware"
@@ -586,7 +589,7 @@ jobs:
           # Nothing leaves this runner in the clear: unencrypted artifacts, vendor firmware left in
           # the checkout, and host paths or device identifiers in anything we still publish all stop
           # the job instead of reaching a public artifact.
-          unencrypted=$(find out -type f ! -name '*.age' ! -name 'SHA256SUMS' | head -20)
+          unencrypted=$(find out -type f ! -name '*.age' ! -name 'SHA256SUMS' | head -20 || true)
           if [ -n "$unencrypted" ]; then
             echo 'refusing to upload unencrypted artifacts:'
             echo "$unencrypted"
@@ -596,7 +599,7 @@ jobs:
             echo 'SHA256SUMS carries a host path or a device identifier'
             exit 1
           fi
-          firmware=$(find "$GITHUB_WORKSPACE" -maxdepth 4 \( -name '*.mbn' -o -name '*.fw' -o -name '*.tlv' \) | head -20)
+          firmware=$(find "$GITHUB_WORKSPACE" -maxdepth 4 \( -name '*.mbn' -o -name '*.fw' -o -name '*.tlv' \) | head -20 || true)
           if [ -n "$firmware" ]; then
             echo 'vendor firmware must never be uploaded:'
             echo "$firmware"
