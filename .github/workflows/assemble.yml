@@ -52,7 +52,7 @@ jobs:
           echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" \
             | sudo tee /etc/apt/sources.list.d/llvm.list
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-22 lld-22 llvm-22 llvm-tools-22
+          sudo apt-get install -y --no-install-recommends clang-22 lld-22 llvm-22
           # The CI age identity is post-quantum (AGE-SECRET-KEY-PQ); Ubuntu's age is too old for it.
           age_ver=1.4.0
           curl -fsSL "https://github.com/FiloSottile/age/releases/download/v${age_ver}/age-v${age_ver}-linux-amd64.tar.gz" -o /tmp/age.tar.gz
