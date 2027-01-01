@@ -66,11 +66,11 @@ jobs:
           done
           /opt/clangbin/clang --version | head -1
           /opt/clangbin/lld-link --version | head -1
-          git clone --depth 1 https://android.googlesource.com/platform/external/avb /opt/avb
-          sudo ln -sf /opt/avb/avbtool /usr/local/bin/avbtool
-          git clone --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg /opt/mkbootimg
+          git clone --depth 1 https://github.com/LineageOS/android_external_avb /opt/avb
+          sudo ln -sf /opt/avb/avbtool.py /usr/local/bin/avbtool
+          git clone --depth 1 https://github.com/LineageOS/android_system_tools_mkbootimg /opt/mkbootimg
           sudo ln -sf /opt/mkbootimg/mkbootimg.py /usr/local/bin/mkbootimg
-          sudo chmod +x /opt/avb/avbtool /opt/mkbootimg/mkbootimg.py
+          sudo chmod +x /opt/avb/avbtool.py /opt/mkbootimg/mkbootimg.py
           avbtool --help | head -2
           mkbootimg --help | head -3
           age --version
@@ -224,16 +224,12 @@ jobs:
             esac
             args=$(stage_args "$stage") || { echo "args failed"; failed="$failed $stage"; continue; }
             karg=(); for x in $args; do karg+=(--kernel-arg "$x"); done
-            if [ "$stage" = "2" ]; then
-              kernel="$PWD/out/kernel/kernel.lzma"
-            else
-              if ! python3 device/scripts/prepare-tb321fu-kernel.py out/kernel/kernel.macho \
-                  "$out/kernel-probe.lzma" --unixnu "$PWD/UniXNU" --uefi "$PWD/uefi-sheng" "${karg[@]}" \
-                  > "$out/prepare.json" 2> "$out/prepare.err"; then
-                echo "prepare failed"; cat "$out/prepare.err"; failed="$failed $stage"; continue
-              fi
-              kernel="$PWD/$out/kernel-probe.lzma"
+            if ! python3 device/scripts/prepare-tb321fu-kernel.py out/kernel/kernel.macho \
+                "$out/kernel-probe.lzma" --unixnu "$PWD/UniXNU" --uefi "$PWD/uefi-sheng" "${karg[@]}" \
+                > "$out/prepare.json" 2> "$out/prepare.err"; then
+              echo "prepare failed"; cat "$out/prepare.err"; failed="$failed $stage"; continue
             fi
+            kernel="$PWD/$out/kernel-probe.lzma"
             seed=out/data-seed/data-ram.dbr
             case "$stage" in 6c-first|6c|7*) seed=out/data-seed/data.dbr ;; esac
             addon=""
@@ -250,8 +246,7 @@ jobs:
               echo "payload failed"; tail -20 "$out/payload.log"; failed="$failed $stage"; continue
             fi
             cp "$work/payload/payload.img" "$out/payload.img"
-            check=()
-            [ "$stage" != "2" ] && check+=(--prepared "$out/kernel-probe.lzma.json")
+            check=(--prepared "$out/kernel-probe.lzma.json")
             check+=(--kernel "$kernel" --trust-cache "$PWD/out/trustcache/trustcache.bin" --data-ramdisk "$PWD/$seed")
             case "$stage" in
               6a|6b|6c-first|6c|7*)
@@ -271,7 +266,7 @@ jobs:
                 --avb-key keys/testkey_rsa4096.pem --out "$out/boot.img" > "$out/bootimg.json" 2>&1; then
               echo "bootimg failed"; tail -20 "$out/bootimg.json"; failed="$failed $stage"; continue
             fi
-            avbtool verify_image --image "$out/boot.img" > "$out/verify.txt" 2>&1 \
+            avbtool verify_image --image "$out/boot.img" --key keys/testkey_rsa4096.pem > "$out/verify.txt" 2>&1 \
               || { echo "avbtool verify failed"; failed="$failed $stage"; continue; }
             echo "stage $stage READY: $(sha256sum "$out/boot.img" | cut -c1-16)"
           done
