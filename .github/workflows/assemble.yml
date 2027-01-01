@@ -59,7 +59,7 @@ jobs:
           tar -xzf /tmp/age.tar.gz -C /tmp
           sudo install -m 755 /tmp/age/age /tmp/age/age-keygen /usr/local/bin/
           sudo mkdir -p /opt/clangbin
-          for t in clang lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy llvm-readelf; do
+          for t in clang lld-link ld.lld llvm-lib llvm-rc llvm-nm llvm-objcopy llvm-readelf; do
             test -x "/usr/lib/llvm-22/bin/$t" || { echo "missing $t in llvm-22"; exit 1; }
             sudo ln -sf "/usr/lib/llvm-22/bin/$t" "/opt/clangbin/$t"
             sudo ln -sf "/usr/lib/llvm-22/bin/$t" "/usr/local/bin/$t"
@@ -298,6 +298,6 @@ jobs:
           if ls out/publish/boot-*.img >/dev/null 2>&1; then
             gh release upload "$tag" out/publish/boot-*.img --repo zhvv990/y700-private --clobber
           fi
-          if [ -f out/stages/SHA256SUMS-stages.txt ]; then
+          if [ -s out/stages/SHA256SUMS-stages.txt ]; then
             gh release upload "$tag" out/stages/SHA256SUMS-stages.txt --repo zhvv990/y700-private --clobber
           fi
