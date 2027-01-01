@@ -22,7 +22,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
   OS_PROFILE: macos-27.3-26C5035r
 
 jobs:
@@ -41,8 +40,8 @@ jobs:
           # Our own fork: the userdata image is larger than the free space a stock runner reports.
           # Remove what this job never uses: every Xcode except the one DEVELOPER_DIR points at,
           # simulator runtimes, and caches.
-          dev="$DEVELOPER_DIR"
-          [ -d "$dev" ] || dev=$(xcode-select -p)
+          dev="${DEVELOPER_DIR:-}"
+          [ -n "$dev" ] && [ -d "$dev" ] || dev=$(xcode-select -p)
           keep=$(dirname "$(dirname "$dev")")
           for app in /Applications/Xcode*.app; do
             [ "$app" = "$keep" ] || sudo rm -rf "$app"

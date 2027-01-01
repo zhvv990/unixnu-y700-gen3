@@ -13,7 +13,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
   OS_PROFILE: macos-27.3-26C5035r
   DATA_GIB: 237
   RAM_DATA_GIB: 1
@@ -27,6 +26,14 @@ jobs:
         with:
           path: device
           persist-credentials: false
+      - name: developer dir
+        run: |
+          set -euo pipefail
+          if [ -d /Applications/Xcode_26.6.app/Contents/Developer ]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+          xcode-select -p
+          xcrun --show-sdk-path
       - name: UniXNU
         run: |
           set -euo pipefail
@@ -645,6 +652,14 @@ jobs:
         with:
           path: device
           persist-credentials: false
+      - name: developer dir
+        run: |
+          set -euo pipefail
+          if [ -d /Applications/Xcode_26.6.app/Contents/Developer ]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+          xcode-select -p
+          xcrun --show-sdk-path
       - name: UniXNU
         run: |
           set -euo pipefail
