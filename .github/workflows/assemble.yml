@@ -97,7 +97,7 @@ jobs:
           GH_TOKEN: ${{ secrets.Y700_TOKEN }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/priv" keys
+          mkdir -p "$RUNNER_TEMP/priv" keys device/.cache
           gh release download y700-assets --repo zhvv990/y700-private \
             --pattern 'device-cache.tar.gz' --pattern 'testkey_rsa4096.pem' \
             --pattern 'unique-chip-id' --pattern 'live.fdt' \
