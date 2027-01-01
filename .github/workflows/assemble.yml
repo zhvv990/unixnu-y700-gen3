@@ -17,6 +17,10 @@ on:
         description: 'space separated stages to assemble'
         required: false
         default: '2 3 4 4-smp 4b 5a-hc 5a-smmu 5a 5c 6a 6b 6c-first 6c 7c-first 7c 7f-first 7f 7g-first 7g 7i-first 7i 7j-first 7j 7k-first 7k 7l-first 7l 7m-first 7m 7n-first 7n 7o-first 7o 7p-first 7p'
+      autoreset:
+        description: 'watchdog autoreset seconds for every stage (1..2400; empty: the board default, 2400)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -245,6 +249,9 @@ jobs:
             esac
             args=$(stage_args "$stage") || { echo "args failed"; failed="$failed $stage"; continue; }
             karg=(); for x in $args; do karg+=(--kernel-arg "$x"); done
+            if [ -n "${{ inputs.autoreset }}" ]; then
+              karg+=(--kernel-arg "autoreset=${{ inputs.autoreset }}")
+            fi
             if ! python3 device/scripts/prepare-tb321fu-kernel.py out/kernel/kernel.macho \
                 "$out/kernel-probe.lzma" --unixnu "$PWD/UniXNU" --uefi "$PWD/uefi-sheng" "${karg[@]}" \
                 > "$out/prepare.json" 2> "$out/prepare.err"; then
