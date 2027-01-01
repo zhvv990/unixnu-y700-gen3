@@ -88,8 +88,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/glslang"
           tar -xzf "$RUNNER_TEMP/glslang.tar.gz" -C "$RUNNER_TEMP/glslang"
           echo "$RUNNER_TEMP/glslang/bin" >> "$GITHUB_PATH"
+          # The kernel's check and prelink steps call llvm-nm, which llvm@20 keeps out of PATH.
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/glslang/bin/glslangValidator" --version | head -1
           "$(brew --prefix llvm)/bin/llvm-objcopy" --version
+          "$(brew --prefix llvm)/bin/llvm-nm" --version | head -1
           cmake --version | head -1
           ninja --version
       - name: age
