@@ -131,6 +131,10 @@ AWAKE = {f'Library/LaunchDaemons/org.unixnu.tb321fu.{job}.plist': f'package/Laun
          for job in ('awake', 'growdata', 'webcam')}
 LOGINTURN, LOGINTURN_JOB = 'bin/tb321fu-loginturn', 'Library/LaunchAgents/org.unixnu.tb321fu.loginturn.plist'
 AWAKE[LOGINTURN_JOB] = 'package/LaunchAgents/org.unixnu.tb321fu.loginturn.plist'
+# What the boot stage may carry of the awake job: the loginturn program is not open (lab/pack-metal.sh
+# takes it from a build the port does not hold), so the boot shim cannot pair its agent with its program,
+# and the pair check below refuses an agent alone. The account and root stages take it from the package.
+BOOT_AWAKE = {name: path for name, path in AWAKE.items() if name != LOGINTURN_JOB}
 # The one-time job that puts the owner's account on the tablet, with the files account-files.py makes.
 ACCOUNT = {'Library/LaunchDaemons/org.unixnu.tb321fu.account.plist': 'package/LaunchDaemons/org.unixnu.tb321fu.account.plist',
            'account/account.sh': 'package/account/account.sh', 'account/hash.js': 'package/account/hash.js'}
@@ -506,10 +510,13 @@ def shim_failures(addon, trust, logs=False, firmware=(), metal=False, awake=Fals
     if bundled and not metal:
         return [f'the GPU addon holds {bundled}, which only stages {METAL_NAMED} take'], None
     entries = trust_entries(trust)
+    carried = set(files)  # the group checks below pop the programs they take; remember who arrived
     failures = account_failures(files) + wifi_failures(files, entries) + sound_failures(files) + speaker_failures(files, entries) + video_failures(files, entries) + (bundle_failures(files, entries) if metal else [])
     others = sorted(name for name in files if not name.startswith(BUNDLES))
-    taken = [sorted([SHIM, STAND_IN, *pinned, *held, *woken]) for held in ([*LOGS], *([] if logs else [[]]))
-             for woken in ([*AWAKE], *([] if awake else [[]]))]
+    # The programs (stand-in, webcam, video test, loginturn) are popped by the checks above before this
+    # line, so a shape that named them could never match. STAND_IN is required separately below.
+    taken = [sorted([SHIM, *pinned, *held, *woken]) for held in ([*LOGS], *([] if logs else [[]]))
+             for woken in ([*BOOT_AWAKE], *([] if awake else [[]]))]
     if others not in taken:
         shim = ' and '.join([SHIM, *pinned])
         wanted = f'{shim} with the log stream job' if logs else f'{shim} alone or with the log stream job'
@@ -517,7 +524,7 @@ def shim_failures(addon, trust, logs=False, firmware=(), metal=False, awake=Fals
         return failures + [f'the GPU addon holds {others}, not {wanted}'], None
     # The kernel runs the stand-in in place of the two services it refuses (deny-exec); without it who asks them
     # waits for ever, so a boot shim without it is a fault, not a smaller shim.
-    if STAND_IN not in files:
+    if STAND_IN not in carried:
         failures.append(f'the GPU addon lacks {STAND_IN}')
     mode, body = files[SHIM]
     failures += [] if mode == SHIM_MODE else [f'{SHIM} has mode {mode:o}, not {SHIM_MODE:o}']
