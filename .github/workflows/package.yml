@@ -20,7 +20,7 @@ env:
 
 jobs:
   kernel:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -632,7 +632,7 @@ jobs:
           path: out/kernel-logs/logs.tar.gz.age
 
   seed:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
