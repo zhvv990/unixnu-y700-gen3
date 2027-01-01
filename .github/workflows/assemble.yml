@@ -82,6 +82,20 @@ jobs:
           git clone --filter=blob:none https://github.com/UniXNU/UniXNU.git UniXNU
           git -C UniXNU checkout "$commit"
           git -C UniXNU submodule update --init --recursive --depth 1
+      - name: hand patches
+        run: |
+          set -euo pipefail
+          # Same hand patches as package.yml: the payload build's devicetree limit comes from
+          # patches/unixnu/memory-9gib.patch (10 GiB window), and the kernel's tree needs the rest.
+          git -C UniXNU/drivers/GopFramebuffer apply "$GITHUB_WORKSPACE/device/patches/submodules/GopFramebuffer.patch"
+          git -C UniXNU/drivers/ArmCpu apply "$GITHUB_WORKSPACE/device/patches/submodules/ArmCpu.patch"
+          git -C UniXNU/drivers/AppleKeyStoreState fetch --depth 1 origin 2051df32d057e101848fee7ed94020df1ddce129
+          git -C UniXNU/drivers/AppleKeyStoreState checkout FETCH_HEAD
+          git -C UniXNU/drivers/AppleKeyStoreState apply "$GITHUB_WORKSPACE/device/patches/submodules/AppleKeyStoreState.patch"
+          git -C UniXNU/drivers/ArmDTPlatform apply "$GITHUB_WORKSPACE/device/patches/submodules/ArmDTPlatform.patch"
+          git -C UniXNU/drivers/Adreno740 apply "$GITHUB_WORKSPACE"/device/patches/adreno740/*.patch
+          git -C UniXNU apply "$GITHUB_WORKSPACE"/device/patches/unixnu/{usb-power-and-user-ports,memory-9gib,kernel-file-names,nvram-room}.patch
+          git -C UniXNU status --short | head -40
       - name: uefi-sheng
         run: |
           set -euo pipefail
