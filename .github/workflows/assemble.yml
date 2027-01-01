@@ -151,7 +151,6 @@ jobs:
       - name: stages
         run: |
           set -uo pipefail
-          cp device/board.toml "$RUNNER_TEMP/board.toml"
           # kernel_args: usb-console=1 is per stage (4..7p only), so it is passed with --kernel-arg.
           python3 - <<'PY'
           from pathlib import Path
@@ -162,6 +161,8 @@ jobs:
           assert old in t
           p.write_text(t.replace(old, new))
           PY
+          # keep the edited board for every stage: the loop restores it before changing the device tree
+          cp device/board.toml "$RUNNER_TEMP/board.toml"
           work=$(cd UniXNU && ./unixnu status --json -D ../device --os "$OS_PROFILE" \
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
           case "$work" in /*) ;; *) work="$PWD/UniXNU/$work" ;; esac
