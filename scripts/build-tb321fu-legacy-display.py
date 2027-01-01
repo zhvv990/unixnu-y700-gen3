@@ -32,8 +32,10 @@ NET_HEADERS_GIT = 'https://github.com/apple-oss-distributions/IONetworkingFamily
 HID_FIXTURE = f'hid-device-{BUILD}.json'
 HID_INIT = '__GLOBAL__sub_I_Pointer.cpp'
 HID_FAMILY = ('IOHIDDevice',)
-TOUCH_FIRMWARE = ('.cache/firmware/novatek/novatek_ts_csot_fw.bin', 196608,
-                  'd668c0cdc69dccb007db8eab4a70ff003fb0e400284760731edd5b737203f5d5')
+# This tablet's own panel is BOE (cmdline msm_drm.dsi_display0=qcom,mdss_dsi_kirby_nt36523_boe_dsc_vid),
+# so the touch firmware is the BOE image from its /vendor/firmware, not the CSOT one of the first port.
+TOUCH_FIRMWARE = ('.cache/firmware/novatek/novatek_ts_boe_fw.bin', 196608,
+                  '9397719683cf6acd6cf4c16888f516ed0209e3d6866baeff9e3151deb9caa61d')
 KERNEL_TEXT = ('d1003b5143ffd88439b4d45b6017f587171cfe6855660bed05370a2ea5db9fe9',
                0xfffffe000ba90000, 0xfffffe000c4a0000)
 DRIVER = ('NativeLegacyDisplay.cpp', 'NativeLegacyRequest.h', 'NativeGpuTrace.h', 'NativeGOPWire.h',

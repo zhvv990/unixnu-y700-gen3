@@ -34,6 +34,19 @@ jobs:
           git clone --filter=blob:none https://github.com/UniXNU/UniXNU.git UniXNU
           git -C UniXNU checkout "$commit"
           git -C UniXNU submodule update --init --recursive --depth 1
+      - name: device cache
+        env:
+          GH_TOKEN: ${{ secrets.Y700_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The tablet's own proprietary inputs for the kernel archives: the sensor registry header
+          # (from its /vendor sensor JSONs), the BOE touch firmware, xbl_config_a for the firmware
+          # memory-map check, and the stock 006.dtb. They never live in this public repository.
+          gh release download y700-assets --repo zhvv990/y700-private --pattern device-cache.tar.gz \
+            --dir "$RUNNER_TEMP" --clobber
+          tar -xzf "$RUNNER_TEMP/device-cache.tar.gz" -C device/.cache
+          ls -l device/.cache/firmware device/.cache/firmware/dtb device/.cache/firmware/novatek \
+            device/.cache/tb321fu-sensor-reg
       - name: hand patches
         run: |
           set -euo pipefail
@@ -576,10 +589,10 @@ jobs:
             mkdir -p "$work/scrub"
             find "$work/b" -name '*.tar.gz' -exec tar -xzf {} -C "$work/scrub" \; || true
             find "$work/scrub" -type f -size +2M -delete || true
-            grep -rlI 'runners/private\|runners/hosted\|serialno\|unique-chip-id\|/Users/' "$work/scrub" \
-              | xargs -r sed -i -e 's|/Users/[^ ]*|<host-path>|g' \
-                -e 's|serialno[^ ]*|serialno<redacted>|g' \
-                -e 's|unique-chip-id[^ ]*|unique-chip-id<redacted>|g'
+            (grep -rlI 'runners/private\|runners/hosted\|serialno\|unique-chip-id\|/Users/' "$work/scrub" || true) \
+              | while IFS= read -r file; do
+                  perl -pi -e 's|/Users/[^ ]*|<host-path>|g; s|serialno[^ ]*|serialno<redacted>|g; s|unique-chip-id[^ ]*|unique-chip-id<redacted>|g' "$file"
+                done
             tar -C "$work" -czf "$work/scrubbed.tar.gz" scrub
             mkdir -p out/kernel-logs
             age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" \
