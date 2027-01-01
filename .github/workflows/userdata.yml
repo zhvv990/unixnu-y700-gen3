@@ -217,7 +217,7 @@ jobs:
           done
           echo "uploaded $i parts"
           # Our own fork: the table names are not published and the gate below would refuse them.
-          rm -rf ../out/tables
+          rm -rf "$GITHUB_WORKSPACE/out/tables"
       - name: redaction gate
         run: |
           set -euo pipefail
