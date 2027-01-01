@@ -167,6 +167,8 @@ jobs:
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
           case "$work" in /*) ;; *) work="$PWD/UniXNU/$work" ;; esac
           echo "work: $work"
+          mkdir -p "$work/tree/build/tb321fu-source-storage"
+          cp out/kernel/root-policies.bin "$work/tree/build/tb321fu-source-storage/root-policies.bin"
           mkdir -p out/stages
           stage_args() {
             python3 - "$1" <<'PY'
