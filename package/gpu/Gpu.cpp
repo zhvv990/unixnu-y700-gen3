@@ -153,7 +153,7 @@ __attribute__((used)) static const char kSqeSha256[] =
 static const uint32_t kZapMode = 0644, kZapBytes = 12088;
 __attribute__((used)) static const char kZapName[] = "firmware/gen70900_zap.mbn";
 __attribute__((used)) static const char kZapSha256[] =
-    "8d0a7668fc4c432d73d2b64782d0e6a6c5c0aa211219461d454e4ecf3322c1f8";
+    "8fde8e94ffede22c2435721994377d0053346b3073bb5c2236cf320036e972e9";
 static const uint64_t kZapBase = 0x9b09a000, kScmPasInit = 0x42000201;
 static const uint64_t kScmPasMem = 0x42000202, kScmPasAuth = 0x42000205, kScmPasAuthId = 0x02000205;
 static const uint32_t kZapRegion = 0x2000, kZapPas = 13, kPtLoad = 1, kMdtType = 0x07000000, kMdtHash = 0x02000000;
