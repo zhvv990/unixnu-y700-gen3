@@ -14,7 +14,12 @@ concurrency:
 
 env:
   OS_PROFILE: macos-27.3-26C5035r
-  DATA_GIB: 237
+  # DATA_GIB must be above RAM_PATH_MAX (2 GiB) so 6c-first..7p seeds are isBig, and small
+  # enough that windowBlocks(pages - dataExtra) fits this tablet's sda16 store: after the
+  # second partition change sda16 holds 19,531,352 blocks, so 80 GiB (20,971,520 pages,
+  # minus dataExtra 11,520,000 = a ~9,451,809-block window) leaves margin, and the
+  # ~11,520,373-block extra window fits unixnu_ext (12,058,624 blocks).
+  DATA_GIB: 80
   RAM_DATA_GIB: 1
 
 jobs:
